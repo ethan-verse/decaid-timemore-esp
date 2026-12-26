@@ -135,6 +135,8 @@ function createPlugin(host) {
       flowGramsPerSecond: state.flow, brewSeconds: state.brewSeconds, battery: state.battery,
       penetrationStateRaw: state.penetrationState, penetrationSeconds: state.penetrationSeconds,
       firmware: state.firmware, automaticPenetration: !!state.automatic,
+      cycle: state.cycle ? {id: state.cycle.startedAt, startedAt: state.cycle.startedAt,
+        saved: !!state.cycle.saved, penetrationSeconds: state.cycle.penetrationSeconds} : null,
       controlError: state.controlError,
       lastCompleted: state.lastCompleted, lastDataAt: state.lastDataAt,
       notificationCount: state.notifications, crcErrors: state.crcErrors, overload: state.overload};
@@ -420,7 +422,7 @@ function createPlugin(host) {
       const headers = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"};
       if (request.method !== "GET") return {status: 405, headers, body: JSON.stringify({error: "GET only"})};
       if (request.endpoint === "status") return {status: 200, headers, body: JSON.stringify({
-        version: "0.2.0", timerControl: policy, penetrationThreshold: dropThreshold, storageError,
+        version: "0.2.1", timerControl: policy, penetrationThreshold: dropThreshold, storageError,
         storageReady: loaded, storageSaving: saving,
         devices: Array.from(devices.values()).map(snapshot), history})};
       if (request.endpoint === "ui") return {status: 200, headers: {...headers, "Content-Type": "text/html; charset=utf-8"},

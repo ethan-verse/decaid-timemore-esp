@@ -22,7 +22,7 @@
    https://github.com/ethan-yangcheng/decaid-timemore-esp
    ```
 
-5. 核对名称“TIMEMORE ESP / 泰摩 ESP 秤”，版本 `0.2.0`，确认安装。
+5. 核对名称“TIMEMORE ESP / 泰摩 ESP 秤”，版本 `0.2.1`，确认安装。
 6. 若插件没有自动加载，打开它的三点菜单，选择 Load / 加载。
 7. 看到插件已加载后，再进入设备连接步骤。
 
@@ -153,7 +153,7 @@ GitHub Release 来源安装，并确认来源记录指向本仓库。无需先�
 - **`scale` 设置出现计时失败日志**：拒绝主程序计时命令是该设置的设计；不想手动
   计时时切回 `decaid` 并重载。
 - **更新找不到 Release**：确认仓库名、网络和 GitHub 来源。下载资产应是
-  `timemore-esp.reaplugin-0.2.0.zip`，不是 GitHub 自动生成的 Source code ZIP。
+  `timemore-esp.reaplugin-0.2.1.zip`，不是 GitHub 自动生成的 Source code ZIP。
 
 报告问题时请提供 Decaid 版本、插件版本、ESP 固件、皮肤名称、计时设置、操作步骤
 及已脱敏的相关日志，不需要账号密码或 API key。

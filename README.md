@@ -20,6 +20,8 @@ timer while preserving the middle value. Verified on TES015 v1.0.2, including
 11s penetration / 12s brew / 46.8g and an early stop at 3s brew. Configure in the
 native plugin settings, reload and reconnect. Existing `decaid` and `scale`
 policies remain unchanged. Extended data/history have a separate read-only UI.
+Version 0.2.1 additionally exposes the current cycle identity on `/status` for
+the paired Chinese skin's dual timer. It adds no BLE commands or Scale fields.
 
 Hardware testing used the actual plugin JS in Node against a local Mac BLE
 adapter, with the owner observing the physical display. It was not the Android

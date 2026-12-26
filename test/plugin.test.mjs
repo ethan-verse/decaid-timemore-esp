@@ -113,6 +113,7 @@ test('replays every captured notification; preserves completed 6s/12s/63.2g thro
   assert.equal(d.lastCompleted.penetrationSeconds,6);
   assert.equal(d.lastCompleted.brewSeconds,12);
   assert.equal(d.lastCompleted.weightGrams,63.2);
+  assert.ok(d.cycle===null||typeof d.cycle.startedAt==='string');
   assert.equal(status.history.length,1);
   assert.ok(h.storageWrites.some(records=>records.some(r=>r.penetrationSeconds===6 && r.brewSeconds===12 && r.weightGrams===63.2)));
   assert.ok(s.published.some(x=>x.weight===63.2 && x.timerMs===12000));
@@ -216,12 +217,15 @@ test('penetration policy starts native middle timer, filters noise and transitio
  assert.equal(phaseWrites(s).filter(x=>x==='A55A03080006030300000000EA7E').length,1);
  assert.equal(h.status().devices[0].penetrationSeconds,7);
  assert.equal(h.status().devices[0].penetrationStateRaw,3);
+ assert.equal(h.status().devices[0].cycle.penetrationSeconds,7);
+ assert.equal(h.status().devices[0].cycle.saved,false);
  assert.equal(h.status().devices[0].automaticPenetration,false);
  await s.emit(weightPacket(10,2,3));await tick();assert.equal(phaseWrites(s).length,before+1);
  await driver.stopTimer();await s.emit(weightPacket(12.5,0,4));await tick();
  assert.equal(h.status().history.length,1);assert.equal(h.status().history[0].weightGrams,12.5);
  assert.equal(h.status().history[0].brewSeconds,4);assert.equal(h.status().history[0].penetrationSeconds,7);
  assert.equal(h.status().history[0].timerControl,'penetration');
+ assert.equal(h.status().devices[0].cycle.saved,true);
  driver.disconnect();h.plugin.onUnload();assert.equal(h.timers.size,0);
 });
 

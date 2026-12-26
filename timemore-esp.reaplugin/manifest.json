@@ -3,7 +3,7 @@
   "name": "TIMEMORE ESP / 泰摩 ESP 秤",
   "author": "ethan-yangcheng",
   "description": "TES015 BLE scale driver with opt-in remote penetration timing on the physical display, standard Scale compatibility and persisted dual-timer records. Mode selection remains manual.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "apiVersion": 1,
   "permissions": ["transport.ble", "api", "pluginStorage"],
   "drivers": [{
