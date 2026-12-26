@@ -13,11 +13,17 @@ ethan-yangcheng/decaid-timemore-esp
 · [发布流程](docs/RELEASING.zh-CN.md)
 
 Targets Decaid's standard Scale interface, shared by Streamline and the maintained
-Simplified Chinese Liquid Aqua fork. Mode selection remains manual. Penetration
-timing and bounded persisted scale-session history have a separate read-only UI.
+Simplified Chinese Liquid Aqua fork. Mode selection remains manual. Version 0.2.0
+adds opt-in `timerControl: penetration`: start the physical middle timer with
+Decaid's start command; sustained weight increase switches to the physical left
+timer while preserving the middle value. Verified on TES015 v1.0.2, including
+11s penetration / 12s brew / 46.8g and an early stop at 3s brew. Configure in the
+native plugin settings, reload and reconnect. Existing `decaid` and `scale`
+policies remain unchanged. Extended data/history have a separate read-only UI.
 
-Version 0.1.0 is ready for Android acceptance testing, not yet hardware-validated
-inside Decaid. Offline tests replay 6,626 real TES015 notifications and execute
+Hardware testing used the actual plugin JS in Node against a local Mac BLE
+adapter, with the owner observing the physical display. It was not the Android
+Decaid runtime. Offline tests replay real TES015 notifications and execute
 actual consumer callbacks from both skins. Those tests are not end-to-end Android
 or Flutter runtime tests.
 

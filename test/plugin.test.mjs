@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 const source = readFileSync(new URL('../timemore-esp.reaplugin/plugin.js', import.meta.url), 'utf8');
 const manifest = JSON.parse(readFileSync(new URL('../timemore-esp.reaplugin/manifest.json', import.meta.url)));
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/tes015-v1.0.2.json', import.meta.url)));
+const remoteFixture = JSON.parse(readFileSync(new URL('./fixtures/tes015-remote-penetration.json', import.meta.url)));
 const SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb';
 const NOTIFY = '0000fff1-0000-1000-8000-00805f9b34fb';
 const WRITE = '0000fff2-0000-1000-8000-00805f9b34fb';
@@ -15,6 +16,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 function harness(settings = {}, persisted = []) {
   let plugin, factory, disk = persisted;
   let timerId = 0;
+  let clock = Date.now();
   const timers = new Map();
   const storageWrites = [];
   const host = {
@@ -27,7 +29,7 @@ function harness(settings = {}, persisted = []) {
     },
     devices: {async bindDriver(id, bound) { assert.equal(id, 'esp'); factory = bound; }}
   };
-  const sandbox = {host, btoa: value => Buffer.from(value,'binary').toString('base64'),
+  const sandbox = {host, Date: class extends Date {static now(){return clock;}}, btoa: value => Buffer.from(value,'binary').toString('base64'),
     setTimeout: (callback, delay) => { const id=++timerId; timers.set(id,{callback,delay}); return id; },
     clearTimeout: id => timers.delete(id)};
   vm.createContext(sandbox);
@@ -54,6 +56,7 @@ function harness(settings = {}, persisted = []) {
         async writeWithoutResponse(service, characteristic, b64) {
           assert.equal(service,SERVICE); assert.equal(characteristic,WRITE);
           writes.push(Buffer.from(b64,'base64').toString('hex').toUpperCase());
+          if (options.respond) await options.respond(writes.at(-1), hex => receiver(Buffer.from(hex,'hex').toString('base64'),{}));
         }
       },
       async publish(snapshot, token) {
@@ -63,7 +66,7 @@ function harness(settings = {}, persisted = []) {
         assert.ok(snapshot.battery === null || Number.isInteger(snapshot.battery) && snapshot.battery>=0 && snapshot.battery<=100);
         assert.ok(Number.isInteger(snapshot.timerMs) && snapshot.timerMs>=0);
         if (token) { assert.ok(!consumed.has(token),'host sample token must be used once'); consumed.add(token); }
-        if (options.staleSample) { const e=new Error('expired'); e.code='stale_sample'; throw e; }
+        if (options.staleSample || token?.expired) { const e=new Error('expired'); e.code='stale_sample'; throw e; }
         published.push(JSON.parse(JSON.stringify(snapshot)));
       },
       async reportDisconnected() { disconnected++; },
@@ -85,7 +88,7 @@ function harness(settings = {}, persisted = []) {
     const r=plugin.__httpRequestHandler({endpoint:'status',method:'GET',query:{}});
     assert.equal(r.status,200); return JSON.parse(r.body);
   }
-  return {plugin,loaded,session,connect,status,timers,storageWrites,
+  return {plugin,loaded,session,connect,status,timers,storageWrites,advance(ms){clock+=ms;},
     get factory() { return factory; }};
 }
 
@@ -161,6 +164,165 @@ test('scale timer policy refuses all host timer commands while keeping tare and 
   await driver.tare(); assert.equal(s.writes.at(-1),'A55A030D000064D1');
   await s.emit(ZERO); assert.ok(s.published.length>1);
   driver.disconnect(); h.plugin.onUnload();
+});
+
+// Response shapes/commands observed on the owner's TES015 v1.0.2. This simulator
+// deliberately does not auto-transition on weight: the actual remote phase02
+// leaves that decision to the caller, unlike pressing the physical timer key.
+function wire(op, cmd, data=[]){
+  const bytes=[165,90,op,cmd,data.length>>8,data.length&255,...data];let crc=65535;
+  for(const byte of bytes){crc^=byte;for(let i=0;i<8;i++)crc=crc&1?(crc>>>1)^0xa001:crc>>>1;}
+  return Buffer.from([...bytes,crc>>8,crc&255]).toString('hex').toUpperCase();
+}
+function weightPacket(weight, flow=0, seconds=0){
+ const a=Buffer.alloc(9);a.writeInt32BE(Math.round(weight*10));a.writeInt16BE(Math.round(flow*10),4);a.writeUInt16BE(seconds,6);return wire(1,1,[...a]);
+}
+function remoteFirmware(options={}){
+ let mode=options.mode??3,phase=1,pen=1,seconds=0,timer=3;
+ return async function(hex,emit){
+  const a=Buffer.from(hex,'hex'),op=a[2],cmd=a[3],data=[...a.subarray(6,-2)];
+  if(options.silent?.(op,cmd))return;
+  if(op===2){
+   const payload=cmd===8?[mode,phase,0,0,0,0]:cmd===9?[pen,seconds>>8,seconds&255]:cmd===16?[...Buffer.from(options.firmware??'v1.0.2')]:cmd===2?[timer]:cmd===5?[1,50]:null;
+   if(payload)await emit(wire(2,cmd,payload));return;
+  }
+  if(op!==3)return;
+  await emit(wire(3,cmd,[options.reject===cmd?0:1]));if(options.reject===cmd)return;
+  if(cmd===8){
+   assert.equal(mode,3,'control must not change manually selected mode');
+   assert.equal(data[0],3);assert.deepEqual(data.slice(2),[0,0,0,0]);
+   if(data[1]===1){phase=1;pen=1;seconds=0;timer=3;}
+   else if(data[1]===2){phase=2;pen=2;timer=3;}
+   else if(data[1]===3){phase=3;pen=3;seconds=7;timer=1;}
+   else assert.fail('Unverified ESP display action');
+   if(options.lagged&&data[1]===2){
+    phase=1;pen=1;
+    setImmediate(async()=>{phase=2;pen=2;await emit(wire(1,8,[mode,phase,0,0,0,0]));await emit(wire(1,9,[pen,0,0]));});
+   }else {await emit(wire(1,8,[mode,phase,0,0,0,0]));await emit(wire(1,9,[pen,seconds>>8,seconds&255]));}
+  }else if(cmd===2){timer=data[0];await emit(wire(1,2,[timer]));}
+ };
+}
+const phaseWrites=s=>s.writes.filter(hex=>hex.startsWith('A55A03080006'));
+
+test('penetration policy starts native middle timer, filters noise and transitions both physical clocks once',async()=>{
+ const h=harness({timerControl:'penetration'}),{driver,s}=await h.connect('remote',{respond:remoteFirmware()});
+ await driver.resetTimer();await driver.startTimer();
+ assert.equal(h.status().devices[0].automaticPenetration,true);
+ assert.equal(phaseWrites(s).at(-1),'A55A030800060302000000002A43');
+ const before=phaseWrites(s).length;
+ await driver.startTimer();assert.equal(phaseWrites(s).length,before,'duplicate start does not restart');
+ for(const [g,f]of [[0.1,0.1],[0.8,1],[0.1,0],[0.6,1],[0.8,1],[1.1,1]]){h.advance(110);await s.emit(weightPacket(g,f));}
+ await tick();await tick();
+ assert.equal(phaseWrites(s).filter(x=>x==='A55A03080006030300000000EA7E').length,1);
+ assert.equal(h.status().devices[0].penetrationSeconds,7);
+ assert.equal(h.status().devices[0].penetrationStateRaw,3);
+ assert.equal(h.status().devices[0].automaticPenetration,false);
+ await s.emit(weightPacket(10,2,3));await tick();assert.equal(phaseWrites(s).length,before+1);
+ await driver.stopTimer();await s.emit(weightPacket(12.5,0,4));await tick();
+ assert.equal(h.status().history.length,1);assert.equal(h.status().history[0].weightGrams,12.5);
+ assert.equal(h.status().history[0].brewSeconds,4);assert.equal(h.status().history[0].penetrationSeconds,7);
+ assert.equal(h.status().history[0].timerControl,'penetration');
+ driver.disconnect();h.plugin.onUnload();assert.equal(h.timers.size,0);
+});
+
+test('penetration policy cancels before first drop and rejects late tare without zeroing coffee',async()=>{
+ const h=harness({timerControl:'penetration'}),{driver,s}=await h.connect('cancel',{respond:remoteFirmware()});
+ await driver.resetTimer();await driver.tare();await driver.startTimer();
+ const tares=s.writes.filter(x=>x.startsWith('A55A030D')).length;
+ await assert.rejects(driver.tare(),{code:'invalid_state'});
+ assert.equal(s.writes.filter(x=>x.startsWith('A55A030D')).length,tares);
+ await driver.stopTimer();assert.equal(h.status().devices[0].automaticPenetration,false);
+ for(let i=0;i<5;i++){h.advance(150);await s.emit(weightPacket(i+1,1));}await tick();
+ assert.ok(!phaseWrites(s).some(x=>x==='A55A03080006030300000000EA7E'));
+ assert.equal(h.status().history.length,0,'cancel before liquid is not a completed espresso');
+ driver.disconnect();h.plugin.onUnload();
+});
+
+test('normal mode retains standard host timer commands under penetration policy without switching modes',async()=>{
+ const h=harness({timerControl:'penetration'}),{driver,s}=await h.connect('normal',{respond:remoteFirmware({mode:1})});
+ await driver.resetTimer();await driver.startTimer();await driver.stopTimer();
+ assert.equal(phaseWrites(s).length,0);
+ assert.deepEqual(s.writes.filter(x=>x.startsWith('A55A0302')),['A55A0302000103D9E6','A55A03020001011867','A55A03020001021927']);
+ driver.disconnect();h.plugin.onUnload();
+});
+
+test('ACK plus an old immediate read waits for the real native start notification',async()=>{
+ const h=harness({timerControl:'penetration'}),{driver,s}=await h.connect('lagged',{respond:remoteFirmware({lagged:true})});
+ await driver.startTimer();
+ assert.equal(h.status().devices[0].phaseRaw,2);assert.equal(h.status().devices[0].automaticPenetration,true);
+ assert.equal(h.status().devices[0].controlError,null);assert.equal(phaseWrites(s).length,1);
+ driver.disconnect();h.plugin.onUnload();assert.equal(h.timers.size,0);
+});
+
+test('start immediately after reset waits for ready phase instead of sending into phase zero',async()=>{
+ let reads=0;const responder=remoteFirmware();
+ const h=harness({timerControl:'penetration'}),{driver,s}=await h.connect('ready-race',{respond:async(hex,emit)=>{
+  if(hex==='A55A0208000099C0'&&++reads<=2){
+   await emit(wire(2,8,[3,0,0,0,0,0]));
+   if(reads===2)setImmediate(()=>emit(wire(1,8,[3,1,0,0,0,0])));
+  }else await responder(hex,emit);
+ }});
+ await driver.startTimer();assert.equal(h.status().devices[0].automaticPenetration,true);
+ assert.equal(phaseWrites(s).length,1);driver.disconnect();h.plugin.onUnload();assert.equal(h.timers.size,0);
+});
+
+test('replays the complete real remotely controlled 11s/12s/46.8g test and checks actual wire actions',async()=>{
+ const h=harness(),{driver,s}=await h.connect();
+ assert.ok(remoteFixture.events.length>200);
+ for(const event of remoteFixture.events)if(event.kind==='notification')await s.emit(event.hex);
+ await tick();const last=h.status().history.at(-1);
+ for(const [key,value]of Object.entries(remoteFixture.expected))assert.equal(last[key],value);
+ const actual=remoteFixture.events.filter(x=>x.kind==='command_sent').map(x=>x.hex.toUpperCase());
+ assert.equal(actual.filter(x=>x==='A55A030800060302000000002A43').length,1);
+ assert.equal(actual.filter(x=>x==='A55A03080006030300000000EA7E').length,1);
+ assert.ok(!actual.includes('A55A03020001011867'),'ordinary left start is not used for penetration');
+ driver.disconnect();h.plugin.onUnload();
+});
+
+test('native enum thresholds are parsed and invalid values fall back to the documented default',async()=>{
+ assert.ok(manifest.settings.timerControl.values.includes('penetration'));
+ for(const [input,expected]of [['0.3',.3],['0.5',.5],['1.0',1],['junk',.5],[Infinity,.5]]){
+  const h=harness({timerControl:'penetration',penetrationThreshold:input});await h.loaded;await tick();
+  assert.equal(h.status().version,manifest.version);assert.equal(h.status().penetrationThreshold,expected);h.plugin.onUnload();
+ }
+});
+
+test('unverified firmware, nonzero cup and rejected or absent ACK fail without a false automatic start',async()=>{
+ for(const kind of ['firmware','weight','rejected','timeout']){
+  const h=harness({timerControl:'penetration'}),{driver,s}=await h.connect(kind,{respond:remoteFirmware({
+   firmware:kind==='firmware'?'v9.9.9':undefined,reject:kind==='rejected'?8:undefined,silent:(op,cmd)=>kind==='timeout'&&op===2&&cmd===8})});
+  if(kind==='weight')await s.emit(weightPacket(50));
+  const promise=driver.startTimer();await tick();
+  if(kind==='timeout')for(const timer of [...h.timers.values()])if(timer.delay===1500)timer.callback();
+  await assert.rejects(promise);
+  assert.equal(h.status().devices[0].automaticPenetration,false);
+  assert.ok(h.status().devices[0].controlError);
+  if(kind==='firmware'||kind==='weight'||kind==='timeout')assert.equal(phaseWrites(s).length,0);
+  driver.disconnect();h.plugin.onUnload();assert.equal(h.timers.size,0);
+ }
+});
+
+test('stop and disconnect cancel queued first-drop actions; old notifications cannot control a new session',async()=>{
+ for(const action of ['stop','disconnect']){
+  const h=harness({timerControl:'penetration'}),{driver,s}=await h.connect(action,{respond:remoteFirmware()});
+  await driver.startTimer();
+  h.advance(110);await s.emit(weightPacket(.7,1));h.advance(110);await s.emit(weightPacket(.8,1));h.advance(110);
+  const pending=s.emit(weightPacket(1,1));
+  if(action==='stop')await driver.stopTimer();else driver.disconnect();
+  await pending;await tick();
+  assert.ok(!phaseWrites(s).some(x=>x==='A55A03080006030300000000EA7E'));
+  h.plugin.onUnload();assert.equal(h.timers.size,0);
+ }
+});
+
+test('expired host samples cannot trigger first-drop actuation or provide a fresh start baseline',async()=>{
+ const h=harness({timerControl:'penetration'}),{driver,s}=await h.connect('expired',{respond:remoteFirmware()});
+ await driver.startTimer();
+ for(let i=0;i<5;i++){h.advance(150);await s.emit(weightPacket(i+1,1),{expired:true});}
+ await tick();assert.ok(!phaseWrites(s).some(x=>x==='A55A03080006030300000000EA7E'));
+ await driver.stopTimer();h.advance(2100);
+ await assert.rejects(driver.startTimer(),{code:'invalid_state'});
+ driver.disconnect();h.plugin.onUnload();
 });
 
 test('four devices stay isolated; old callbacks cannot publish into a reconnected session', async () => {

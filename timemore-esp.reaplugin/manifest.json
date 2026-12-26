@@ -2,8 +2,8 @@
   "id": "timemore-esp.reaplugin",
   "name": "TIMEMORE ESP / 泰摩 ESP 秤",
   "author": "ethan-yangcheng",
-  "description": "TES015 BLE scale driver. Standard Decaid scale interface, manual mode selection, independent penetration timing diagnostics.",
-  "version": "0.1.0",
+  "description": "TES015 BLE scale driver with opt-in remote penetration timing on the physical display, standard Scale compatibility and persisted dual-timer records. Mode selection remains manual.",
+  "version": "0.2.0",
   "apiVersion": 1,
   "permissions": ["transport.ble", "api", "pluginStorage"],
   "drivers": [{
@@ -15,9 +15,14 @@
   }],
   "settings": {
     "timerControl": {
-      "type": "enum", "values": ["decaid", "scale"], "default": "decaid",
+      "type": "enum", "values": ["decaid", "scale", "penetration"], "default": "decaid",
       "label": "计时控制 / Timer control",
-      "description": "decaid：跟随机器控制左侧计时；scale：由秤上按键控制，保留意式穿透计时，拒绝来自 Decaid 的计时指令。两者都保留重量和去皮。"
+      "description": "decaid：机器控制左侧；scale：秤上按键手动计时；penetration：意式模式下机器开泵启动秤面中间穿透计时，插件检测稳定落液后保留中间值并启动左侧。常规模式继续普通计时，不自动切模式。新方式已验证 TES015 v1.0.2；修改后重载并重连。"
+    },
+    "penetrationThreshold": {
+      "type": "enum", "values": ["0.3", "0.5", "1.0"], "default": "0.5",
+      "label": "落液确认增重 / First-liquid weight (g)",
+      "description": "仅 penetration 使用。相对启动时增重达到此值、流速至少 0.2g/s 且持续至少 200ms、3 个样本后切换两个秤面计时区。默认 0.5g；这是稳定增重判断，不是光学首滴检测。"
     }
   },
   "api": [{"id": "status", "type": "http", "data": {}}, {"id": "ui", "type": "http", "data": {}}]
