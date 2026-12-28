@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 
 const source = readFileSync(new URL('../timemore-esp.reaplugin/plugin.js', import.meta.url), 'utf8');
 const manifest = JSON.parse(readFileSync(new URL('../timemore-esp.reaplugin/manifest.json', import.meta.url)));
+const sleepFixture = JSON.parse(readFileSync(new URL('./fixtures/tes015-sleep.json', import.meta.url)));
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/tes015-v1.0.2.json', import.meta.url)));
 const remoteFixture = JSON.parse(readFileSync(new URL('./fixtures/tes015-remote-penetration.json', import.meta.url)));
 const SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb';
@@ -13,7 +14,7 @@ const WRITE = '0000fff2-0000-1000-8000-00805f9b34fb';
 const ZERO = 'A55A01010009000000000000000000F350';
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(settings = {}, persisted = []) {
+function harness(settings = {}, persisted = [], environment = {}) {
   let plugin, factory, disk = persisted;
   let timerId = 0;
   let clock = Date.now();
@@ -29,7 +30,7 @@ function harness(settings = {}, persisted = []) {
     },
     devices: {async bindDriver(id, bound) { assert.equal(id, 'esp'); factory = bound; }}
   };
-  const sandbox = {host, Date: class extends Date {static now(){return clock;}}, btoa: value => Buffer.from(value,'binary').toString('base64'),
+  const sandbox = {...environment, host, Date: class extends Date {static now(){return clock;}}, btoa: value => Buffer.from(value,'binary').toString('base64'),
     setTimeout: (callback, delay) => { const id=++timerId; timers.set(id,{callback,delay}); return id; },
     clearTimeout: id => timers.delete(id)};
   vm.createContext(sandbox);
@@ -382,4 +383,82 @@ test('HTTP diagnostics are read-only and extras are not exposed as Scale snapsho
   const ui=h.plugin.__httpRequestHandler({method:'GET',endpoint:'ui'});
   assert.equal(ui.status,200);assert.match(ui.body,/fetch\("\.\/status"\)/);
   h.plugin.onUnload();
+});
+
+
+function sleepingResponse(state='sleeping', age=0) {
+  return {ok:true,json:async()=>({timestamp:new Date(Date.now()-age).toISOString(),state:{state}})};
+}
+function cleanupWrites(options={}) {
+  const writes=[];
+  return {writes,gatt:{async writeWithoutResponse(service,char,b64,capability){
+    assert.equal(service,SERVICE);assert.equal(char,WRITE);
+    if(options.error)throw Error('cleanup write failed');
+    writes.push({hex:Buffer.from(b64,'base64').toString('hex').toUpperCase(),capability});
+  }}};
+}
+const powerWrites=s=>s.writes.filter(x=>x.startsWith('A55A030B'));
+
+test('machine-follow sleep uses the cleanup GATT context only, after fresh confirmed sleeping state',async()=>{
+  const calls=[];const h=harness({},[],{fetch:async(url,opts)=>{calls.push({url,opts});return sleepingResponse();}});
+  const {driver,s}=await h.connect();const cleanup=cleanupWrites();
+  await driver.disconnect(cleanup,'cleanup-authority');
+  assert.equal(calls.length,1);assert.equal(calls[0].url,'http://localhost:8080/api/v1/machine/state');assert.equal(calls[0].opts.method,'GET');
+  assert.equal(cleanup.writes.length,1);assert.equal(cleanup.writes[0].hex,sleepFixture.powerOffHex);
+  assert.equal(cleanup.writes[0].capability,'cleanup-authority');assert.equal(powerWrites(s).length,0);
+  const device=h.status().devices[0];assert.equal(device.connected,false);assert.equal(device.powerAction.outcome,'sent');
+  assert.equal(device.powerAction.displayOffConfirmed,false,'no fabricated display ACK');
+  assert.equal(h.status().sleepWithMachine,true);
+  await driver.disconnect(cleanup);assert.equal(cleanup.writes.length,1,'duplicate disconnect is not a second power command');
+  h.plugin.onUnload();assert.equal(h.timers.size,0);
+});
+
+test('awake machine states never send sleep, regardless of normal disconnection',async()=>{
+  for(const state of ['idle','espresso','steam','flush','hotWater','schedIdle','']){
+    const h=harness({},[],{fetch:async()=>sleepingResponse(state)});const {driver}=await h.connect();const cleanup=cleanupWrites();
+    await driver.disconnect(cleanup);assert.equal(cleanup.writes.length,0,state);assert.equal(h.status().devices[0].connected,false);h.plugin.onUnload();
+  }
+});
+
+test('unavailable, malformed, stale or future machine snapshots fail closed without powering off',async()=>{
+  const responses=[()=>({ok:false,json:async()=>({})}),()=>({ok:true,json:async()=>null}),()=>({ok:true,json:async()=>({state:{state:'sleeping'}})}),
+    ()=>sleepingResponse('sleeping',20000),()=>sleepingResponse('sleeping',-10000),()=>{throw Error('network unavailable');}];
+  for(const get of responses){
+    const h=harness({},[],{fetch:async()=>get()});const {driver}=await h.connect();const cleanup=cleanupWrites();
+    await driver.disconnect(cleanup);assert.equal(cleanup.writes.length,0);assert.equal(h.status().devices[0].powerAction.outcome,'failed');h.plugin.onUnload();
+  }
+});
+
+test('sleep setting disabled, missing cleanup context, link loss and plugin unload never send power commands',async()=>{
+  for(const kind of ['disabled','no-cleanup','link-loss','unload']){
+    let reads=0;const h=harness({sleepWithMachine:kind!=='disabled'},[],{fetch:async()=>{reads++;return sleepingResponse();}});
+    const {driver,s}=await h.connect();const cleanup=cleanupWrites();
+    if(kind==='link-loss')s.lose();if(kind==='unload')h.plugin.onUnload();
+    await driver.disconnect(kind==='no-cleanup'?undefined:cleanup);
+    assert.equal(reads,0,kind);assert.equal(cleanup.writes.length,0);h.plugin.onUnload();
+  }
+});
+
+test('machine-state read timeout cannot cause a late power command',async()=>{
+  let release;const h=harness({},[],{fetch:()=>new Promise(resolve=>release=resolve)});
+  const {driver}=await h.connect();const cleanup=cleanupWrites();const done=driver.disconnect(cleanup);await tick();
+  const timeout=[...h.timers.values()].find(x=>x.delay===1200);assert.ok(timeout);timeout.callback();await done;
+  assert.equal(h.status().devices[0].powerAction.code,'machine_state_timeout');assert.equal(cleanup.writes.length,0);
+  release(sleepingResponse());await tick();assert.equal(cleanup.writes.length,0);h.plugin.onUnload();assert.equal(h.timers.size,0);
+});
+
+test('reconnect or unload during state lookup prevents old cleanup from issuing a power command',async()=>{
+  for(const kind of ['reconnect','unload']){
+    let release;const h=harness({},[],{fetch:()=>new Promise(resolve=>release=resolve)});
+    const {driver}=await h.connect();const cleanup=cleanupWrites();const done=driver.disconnect(cleanup);await tick();
+    if(kind==='unload')h.plugin.onUnload();else await h.connect();
+    release(sleepingResponse());await done;assert.equal(cleanup.writes.length,0,kind);h.plugin.onUnload();
+  }
+});
+
+test('sleep write failure stays visible and does not break standard disconnection or erase history',async()=>{
+  const h=harness({},[{id:'preserved',penetrationSeconds:6}],{fetch:async()=>sleepingResponse()});
+  const {driver}=await h.connect();await driver.disconnect(cleanupWrites({error:true}));
+  const d=h.status().devices[0];assert.equal(d.connected,false);assert.equal(d.powerAction.outcome,'failed');
+  assert.equal(d.powerAction.displayOffConfirmed,false);assert.equal(h.status().history[0].id,'preserved');h.plugin.onUnload();
 });

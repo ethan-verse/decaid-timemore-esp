@@ -1,0 +1,25 @@
+{
+  "model": "TES015 / BM-ESP",
+  "firmware": "v1.0.2",
+  "verifiedOn": "2026-12-28",
+  "powerOffHex": "A55A030B00006531",
+  "transport": "Mac BLE + actual plugin JS adapter (not Android end-to-end)",
+  "trials": [
+    {
+      "kind": "documented command probe",
+      "powerCommandHex": "A55A030B00006531",
+      "ackObserved": false,
+      "terminalEvent": "disconnected",
+      "secondsToTerminal": 0.183,
+      "visualDisplayOffConfirmedByOwner": true
+    },
+    {
+      "kind": "actual plugin cleanup + real read-only machine snapshot",
+      "powerCommandHex": "A55A030B00006531",
+      "ackObserved": false,
+      "terminalEvent": "session_end",
+      "secondsToTerminal": 30.758,
+      "visualDisplayOffConfirmedByOwner": true
+    }
+  ]
+}

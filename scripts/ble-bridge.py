@@ -13,7 +13,7 @@ SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb'
 NOTIFY = '0000fff1-0000-1000-8000-00805f9b34fb'
 WRITE = '0000fff2-0000-1000-8000-00805f9b34fb'
 
-def allowed(raw):
+def allowed(raw, allow_sleep=False):
     if len(raw) < 8 or raw[:2] != b'\xa5\x5a' or int.from_bytes(raw[4:6], 'big') != len(raw)-8:
         return False
     crc = 65535
@@ -25,6 +25,7 @@ def allowed(raw):
     op, cmd, data = raw[2], raw[3], list(raw[6:-2])
     if op == 2: return cmd in {2,5,6,8,9,16} and not data
     if op != 3: return False
+    if cmd == 11: return allow_sleep and not data
     if cmd == 8: return data in [[3,x,0,0,0,0] for x in (1,2,3)]
     return (cmd == 2 and data in [[1],[2],[3]]) or (cmd == 6 and data == [0]) or (cmd == 13 and not data)
 
@@ -61,7 +62,7 @@ async def main(args):
                             if request.get('type')=='mark': record('user_mark',text=request['text'])
                             elif request.get('type')=='write':
                                 raw=bytes.fromhex(request['hex'])
-                                if not allowed(raw): raise ValueError('Outside permitted same-mode timer commands')
+                                if not allowed(raw, args.allow_sleep): raise ValueError('Outside permitted same-mode timer commands')
                                 record('command_intent',hex=raw.hex().upper()); sync()
                                 await client.write_gatt_char(WRITE,raw,response=False)
                                 record('command_sent',hex=raw.hex().upper())
@@ -85,6 +86,7 @@ async def main(args):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--physical-scale',action='store_true',required=True)
+    parser.add_argument('--allow-sleep',action='store_true',help='Permit only the verified 03/0B empty power-off command')
     parser.add_argument('--output',default=str(Path(__file__).resolve().parent.parent/'dist'/'hardware-logs'))
     try: asyncio.run(main(parser.parse_args()))
     except KeyboardInterrupt: pass

@@ -1,29 +1,87 @@
 {
   "id": "timemore-esp.reaplugin",
   "name": "TIMEMORE ESP / 泰摩 ESP 秤",
-  "author": "ethan-yangcheng",
-  "description": "TES015 BLE scale driver with opt-in remote penetration timing on the physical display, standard Scale compatibility and persisted dual-timer records. Mode selection remains manual.",
-  "version": "0.2.1",
+  "author": "ethan-verse",
+  "description": "TES015 BLE scale driver with native penetration timing and a verified sleep command on host disconnect only after a fresh sleeping machine snapshot.",
+  "version": "0.3.0",
   "apiVersion": 1,
-  "permissions": ["transport.ble", "api", "pluginStorage"],
-  "drivers": [{
-    "id": "esp",
-    "type": "scale",
-    "capabilities": ["battery", "flow", "tare", "timerControl", "timerTelemetry", "disconnectToSleep"],
-    "ble": {"match": {"name": {"exact": "BM-ESP"}, "serviceUuids": ["fff0"]}},
-    "surfaces": [{"id": "diagnostics", "role": "diagnostics", "endpoint": "ui", "label": "ESP 双计时 / Diagnostics"}]
-  }],
+  "permissions": [
+    "transport.ble",
+    "api",
+    "pluginStorage"
+  ],
+  "drivers": [
+    {
+      "id": "esp",
+      "type": "scale",
+      "capabilities": [
+        "battery",
+        "flow",
+        "tare",
+        "timerControl",
+        "timerTelemetry",
+        "disconnectToSleep"
+      ],
+      "ble": {
+        "match": {
+          "name": {
+            "exact": "BM-ESP"
+          },
+          "serviceUuids": [
+            "fff0"
+          ]
+        }
+      },
+      "surfaces": [
+        {
+          "id": "diagnostics",
+          "role": "diagnostics",
+          "endpoint": "ui",
+          "label": "ESP 双计时 / Diagnostics"
+        }
+      ]
+    }
+  ],
   "settings": {
     "timerControl": {
-      "type": "enum", "values": ["decaid", "scale", "penetration"], "default": "decaid",
+      "type": "enum",
+      "values": [
+        "decaid",
+        "scale",
+        "penetration"
+      ],
+      "default": "decaid",
       "label": "计时控制 / Timer control",
       "description": "decaid：机器控制左侧；scale：秤上按键手动计时；penetration：意式模式下机器开泵启动秤面中间穿透计时，插件检测稳定落液后保留中间值并启动左侧。常规模式继续普通计时，不自动切模式。新方式已验证 TES015 v1.0.2；修改后重载并重连。"
     },
     "penetrationThreshold": {
-      "type": "enum", "values": ["0.3", "0.5", "1.0"], "default": "0.5",
+      "type": "enum",
+      "values": [
+        "0.3",
+        "0.5",
+        "1.0"
+      ],
+      "default": "0.5",
       "label": "落液确认增重 / First-liquid weight (g)",
       "description": "仅 penetration 使用。相对启动时增重达到此值、流速至少 0.2g/s 且持续至少 200ms、3 个样本后切换两个秤面计时区。默认 0.5g；这是稳定增重判断，不是光学首滴检测。"
+    },
+    "sleepWithMachine": {
+      "type": "boolean",
+      "default": true,
+      "label": "跟随咖啡机休眠 / Sleep with machine",
+      "description": "机器确认 sleeping 且 Decaid 关闭秤连接时，发送 TES015 休眠／熄屏命令。只读机器状态，不操作咖啡机。普通断开时机器清醒则不发送。需 Decaid 秤电源模式为 displayOff 或 disconnect；唤醒秤需触碰秤面或按实体键，蓝牙恢复由 Decaid 管理。修改后重载插件并重连。"
     }
   },
-  "api": [{"id": "status", "type": "http", "data": {}}, {"id": "ui", "type": "http", "data": {}}]
+  "api": [
+    {
+      "id": "status",
+      "type": "http",
+      "data": {}
+    },
+    {
+      "id": "ui",
+      "type": "http",
+      "data": {}
+    }
+  ]
 }

@@ -2,7 +2,7 @@
 
 ## 固定约定
 
-- 仓库：`ethan-yangcheng/decaid-timemore-esp`。
+- 仓库：`ethan-verse/decaid-timemore-esp`。
 - 插件 ID：`timemore-esp.reaplugin`，更新时不得改变。
 - 主分支：`main`。
 - Release 标签：`vX.Y.Z`，与 manifest 的 `X.Y.Z` 精确对应。

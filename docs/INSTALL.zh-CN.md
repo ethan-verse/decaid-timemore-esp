@@ -13,16 +13,16 @@
 4. 输入仓库名：
 
    ```text
-   ethan-yangcheng/decaid-timemore-esp
+   ethan-verse/decaid-timemore-esp
    ```
 
    若界面要求 URL，则输入：
 
    ```text
-   https://github.com/ethan-yangcheng/decaid-timemore-esp
+   https://github.com/ethan-verse/decaid-timemore-esp
    ```
 
-5. 核对名称“TIMEMORE ESP / 泰摩 ESP 秤”，版本 `0.2.1`，确认安装。
+5. 核对名称“TIMEMORE ESP / 泰摩 ESP 秤”，版本 `0.3.0`，确认安装。
 6. 若插件没有自动加载，打开它的三点菜单，选择 Load / 加载。
 7. 看到插件已加载后，再进入设备连接步骤。
 
@@ -153,7 +153,13 @@ GitHub Release 来源安装，并确认来源记录指向本仓库。无需先�
 - **`scale` 设置出现计时失败日志**：拒绝主程序计时命令是该设置的设计；不想手动
   计时时切回 `decaid` 并重载。
 - **更新找不到 Release**：确认仓库名、网络和 GitHub 来源。下载资产应是
-  `timemore-esp.reaplugin-0.2.1.zip`，不是 GitHub 自动生成的 Source code ZIP。
+  `timemore-esp.reaplugin-0.3.0.zip`，不是 GitHub 自动生成的 Source code ZIP。
 
 报告问题时请提供 Decaid 版本、插件版本、ESP 固件、皮肤名称、计时设置、操作步骤
 及已脱敏的相关日志，不需要账号密码或 API key。
+
+## 8. 0.3.0 自动休眠／熄屏
+
+更新后重载插件并重连 ESP，开启“跟随咖啡机休眠”（默认开启），保持 Decaid 秤电源模式 displayOff 或 disconnect。机器确认 sleeping 后通过标准断开流程发送指令；两套皮肤无需改动。关闭此设置会恢复原来只断开蓝牙、不发送休眠指令的行为。
+
+熄屏后需触碰秤面或短按实体键，再由 Decaid 重连；不能承诺从已断开的蓝牙远程唤醒。详见 [休眠验证记录](SLEEP.zh-CN.md)。

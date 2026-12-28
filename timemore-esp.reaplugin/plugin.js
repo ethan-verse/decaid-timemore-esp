@@ -13,6 +13,7 @@ function createPlugin(host) {
   let requestId = 0, recordId = 0, history = [], loaded = false, dirty = false;
   let policy = "decaid", storageError = null, unloaded = false;
   let dropThreshold = 0.5;
+  let sleepWithMachine = true;
 
   function crc(bytes) {
     let value = 65535;
@@ -95,7 +96,7 @@ function createPlugin(host) {
       cycle: null, lastCompleted: null, finalPending: false, rejectReady: null,
       firmware: null, controlError: null, waiters: new Set(), queue: Promise.resolve(),
       acceptedWeight: null, acceptedAt: null, acceptedSequence: -1,
-      automatic: null, generation: 0};
+      automatic: null, generation: 0, powerAction: null};
   }
   function retire(state) {
     if (!state || state.retired) return;
@@ -137,7 +138,7 @@ function createPlugin(host) {
       firmware: state.firmware, automaticPenetration: !!state.automatic,
       cycle: state.cycle ? {id: state.cycle.startedAt, startedAt: state.cycle.startedAt,
         saved: !!state.cycle.saved, penetrationSeconds: state.cycle.penetrationSeconds} : null,
-      controlError: state.controlError,
+      controlError: state.controlError, powerAction: state.powerAction,
       lastCompleted: state.lastCompleted, lastDataAt: state.lastDataAt,
       notificationCount: state.notifications, crcErrors: state.crcErrors, overload: state.overload};
   }
@@ -215,6 +216,54 @@ function createPlugin(host) {
     state.queue = next.catch(() => {});
     return next;
   }
+  async function machineSleepSnapshot() {
+    if (typeof fetch !== "function") throw fault("machine_state_unavailable", "Host fetch is unavailable");
+    let timeout;
+    try {
+      return await Promise.race([
+        Promise.resolve().then(() => fetch("http://localhost:8080/api/v1/machine/state", {
+          method: "GET", headers: {"Accept": "application/json"}
+        })).then(async response => {
+          if (!response.ok) throw fault("machine_state_unavailable", "Cannot read machine state");
+          const value = await response.json();
+          const time = typeof value.timestamp === "string" ? Date.parse(value.timestamp) : NaN;
+          const age = Date.now() - time;
+          if (!Number.isFinite(age) || age < -2000 || age > 5000 || !value.state || typeof value.state.state !== "string") {
+            throw fault("machine_state_stale", "Fresh confirmed machine state required");
+          }
+          return value;
+        }),
+        new Promise((_, reject) => { timeout = setTimeout(() => reject(fault("machine_state_timeout", "Machine state check timed out")), 1200); })
+      ]);
+    } finally { clearTimeout(timeout); }
+  }
+  async function disconnectForMachineSleep(state, cleanup, capability) {
+    if (!state || state.retired) return;
+    // Normal GATT authority is retired by the host before this hook. Only the
+    // invocation's cleanup context may send the final protocol command.
+    retire(state);
+    if (unloaded || !sleepWithMachine || !cleanup || !cleanup.gatt) return;
+    const action = {requestedAt: now(), outcome: "checking", machineTimestamp: null,
+      error: null, displayOffConfirmed: false};
+    state.powerAction = action;
+    try {
+      const machine = await machineSleepSnapshot();
+      if (unloaded || devices.get(state.id) !== state) {
+        action.outcome = "skipped"; action.reason = "session_replaced"; return;
+      }
+      action.machineTimestamp = machine.timestamp;
+      if (machine.state.state !== "sleeping") {
+        action.outcome = "skipped"; action.reason = "machine_not_sleeping"; return;
+      }
+      await cleanup.gatt.writeWithoutResponse(SERVICE, WRITE, packet(3, 11, []), capability);
+      // TES015 v1.0.2 disconnects without an ACK. Sending is not proof of the
+      // physical display state. Host deliberate-sleep policy owns reconnection.
+      action.outcome = "sent";
+    } catch (error) {
+      action.outcome = "failed"; action.error = String(error.message || error);
+      action.code = error.code || "sleep_write_failed";
+    }
+  }
   async function espresso(state) {
     await exchange(state, 2, 8, []);
     if (state.mode === 1) return false; // Normal mode keeps its ordinary left timer.
@@ -270,6 +319,7 @@ function createPlugin(host) {
   const plugin = {
     id: ID,
     onLoad(settings) {
+      sleepWithMachine = !settings || settings.sleepWithMachine !== false;
       policy = settings && ["scale", "penetration"].includes(settings.timerControl) ? settings.timerControl : "decaid";
       const rawThreshold = settings && settings.penetrationThreshold;
       const threshold = typeof rawThreshold === "string" && ["0.3", "0.5", "1.0"].includes(rawThreshold) ? Number(rawThreshold) : rawThreshold;
@@ -387,7 +437,7 @@ function createPlugin(host) {
                 retire(state); throw error;
               }
             },
-            disconnect() { retire(active); },
+            disconnect(cleanup, capability) { return disconnectForMachineSleep(active, cleanup, capability); },
             tare() {
               if (policy !== "penetration") return control(13, [], false);
               const state = active;
@@ -422,11 +472,11 @@ function createPlugin(host) {
       const headers = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store"};
       if (request.method !== "GET") return {status: 405, headers, body: JSON.stringify({error: "GET only"})};
       if (request.endpoint === "status") return {status: 200, headers, body: JSON.stringify({
-        version: "0.2.1", timerControl: policy, penetrationThreshold: dropThreshold, storageError,
+        version: "0.3.0", timerControl: policy, penetrationThreshold: dropThreshold, sleepWithMachine, storageError,
         storageReady: loaded, storageSaving: saving,
         devices: Array.from(devices.values()).map(snapshot), history})};
       if (request.endpoint === "ui") return {status: 200, headers: {...headers, "Content-Type": "text/html; charset=utf-8"},
-        body: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ESP 秤诊断</title><style>body{font:18px system-ui;margin:24px;background:#f7f7fa;color:#20202c}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}button{font:inherit;padding:10px}</style><h1>泰摩 ESP 双计时</h1><p>重量和去皮使用 Decaid 标准秤接口，两套皮肤均可使用。这里显示 ESP 扩展数据。</p><p>计时方式在插件设置中选择，修改后重载并重连。decaid：机器控制左侧。scale：秤上按键手动计时。penetration：意式模式下机器启动中间计时，插件确认稳定落液后切换到左侧，保留中间时间；常规模式保持普通计时。不会自动切换模式。</p><p>自动穿透已验证 TES015 v1.0.2。阈值默认 0.5g，需流速至少 0.2g/s、3 个样本持续至少 200ms；杯应提前放好并去皮。运行时拒绝迟到的去皮，取消未落液的计时会归零。controlError 显示设备未确认等问题，不把发送成功当作动作完成。</p><p>历史是秤端独立记录，尚未绑定 Decaid 萃取记录。自动清零不删除已保存的历史。</p><button onclick="load()">刷新</button><pre id="output">读取中…</pre><script>async function load(){try{let r=await fetch("./status");if(!r.ok)throw Error(r.status);document.getElementById("output").textContent=JSON.stringify(await r.json(),null,2)}catch(e){document.getElementById("output").textContent="读取失败："+e.message}}load();setInterval(load,1000)</script></html>'};
+        body: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ESP 秤诊断</title><style>body{font:18px system-ui;margin:24px;background:#f7f7fa;color:#20202c}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}button{font:inherit;padding:10px}</style><h1>泰摩 ESP 双计时</h1><p>跟随咖啡机休眠：启用后，Decaid 关闭秤连接时先读取最新机器状态，仅确认 sleeping 才发送休眠命令。需要宿主秤电源模式 displayOff 或 disconnect。秤休眠后需触碰秤面或实体键唤醒，再由 Decaid 重连。powerAction 的 sent 只表示命令写出，不表示已读取确认；TES015 会直接断开蓝牙，界面不会伪造熄屏成功。</p><p>重量和去皮使用 Decaid 标准秤接口，两套皮肤均可使用。这里显示 ESP 扩展数据。</p><p>计时方式在插件设置中选择，修改后重载并重连。decaid：机器控制左侧。scale：秤上按键手动计时。penetration：意式模式下机器启动中间计时，插件确认稳定落液后切换到左侧，保留中间时间；常规模式保持普通计时。不会自动切换模式。</p><p>自动穿透已验证 TES015 v1.0.2。阈值默认 0.5g，需流速至少 0.2g/s、3 个样本持续至少 200ms；杯应提前放好并去皮。运行时拒绝迟到的去皮，取消未落液的计时会归零。controlError 显示设备未确认等问题，不把发送成功当作动作完成。</p><p>历史是秤端独立记录，尚未绑定 Decaid 萃取记录。自动清零不删除已保存的历史。</p><button onclick="load()">刷新</button><pre id="output">读取中…</pre><script>async function load(){try{let r=await fetch("./status");if(!r.ok)throw Error(r.status);document.getElementById("output").textContent=JSON.stringify(await r.json(),null,2)}catch(e){document.getElementById("output").textContent="读取失败："+e.message}}load();setInterval(load,1000)</script></html>'};
       return {status: 404, headers, body: "{}"};
     }
   };

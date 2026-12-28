@@ -1,6 +1,7 @@
 // Actual plugin JS against an owner-operated, local Python BLE adapter.
-// This validates hardware protocol, not the Decaid/Flutter runtime. No machine access.
+// This validates hardware protocol, not the Decaid/Flutter runtime. No machine writes; optional read-only state adapter.
 import net from 'node:net';
+import http from 'node:http';
 import readline from 'node:readline';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
@@ -23,7 +24,20 @@ const host={storageVersion:2,storage(command){queueMicrotask(()=>{
  if(command.type==='write')disk=JSON.parse(JSON.stringify(command.data));
  plugin.onEvent({name:'storageResult',payload:{requestId:command.requestId,ok:true,value:disk}});
 });},devices:{async bindDriver(_,value){factory=value;}}};
-const context=vm.createContext({Date,host,setTimeout,clearTimeout,btoa:s=>Buffer.from(s,'binary').toString('base64')});
+const machineApi=process.env.ESP_MACHINE_API;
+const readMachine=async(url,options)=>{
+ if(!machineApi||url!=='http://localhost:8080/api/v1/machine/state'||options.method!=='GET')throw Error('Read-only machine-state adapter not configured');
+ const response=await new Promise((resolve,reject)=>{
+  const req=http.get(machineApi+'/api/v1/machine/state',{headers:{Accept:'application/json'}},res=>{
+   let data='';res.on('data',chunk=>{data+=chunk;if(data.length>16000)req.destroy(Error('Response too large'));});
+   res.on('end',()=>{try{resolve({ok:res.statusCode===200,body:JSON.parse(data)});}catch(error){reject(error);}});
+  });req.setTimeout(1000,()=>req.destroy(Error('Machine read timeout')));req.on('error',reject);
+ });
+ const body=response.body;
+ await request({type:'mark',text:'machine-state-read '+JSON.stringify({timestamp:body.timestamp,state:body.state})});
+ return {ok:response.ok,json:async()=>body};
+};
+const context=vm.createContext({Date,host,setTimeout,clearTimeout,fetch:readMachine,btoa:s=>Buffer.from(s,'binary').toString('base64')});
 vm.runInContext(readFileSync(new URL('../timemore-esp.reaplugin/plugin.js',import.meta.url),'utf8')+'\nthis.plugin=createPlugin(host);',context);
 plugin=context.plugin;
 await ready;await plugin.onLoad({timerControl:'penetration',penetrationThreshold:0.5});
@@ -36,14 +50,15 @@ const session={gatt:{async discoverServices(){return services;},onDisconnect(){}
   }
  },async reportDisconnected(){console.error('PLUGIN_REPORTED_DISCONNECTED');}};
 const driver=factory.create({id:'hardware-test-esp',name:'BM-ESP'});
-await driver.connect(session);console.log('ACTUAL_PLUGIN_CONNECTED; commands: prepare, start, start-stop-test, stop, reset, status, quit');
+await driver.connect(session);console.log('ACTUAL_PLUGIN_CONNECTED; commands: prepare, start, start-stop-test, stop, reset, status, machine-sleep, quit');
 function status(){return JSON.parse(plugin.__httpRequestHandler({endpoint:'status',method:'GET'}).body);}
 const heartbeat=setInterval(()=>console.log('LIVE',JSON.stringify({latest,device:status().devices[0]})),5000);
 const input=readline.createInterface({input:process.stdin});
 try{for await(const line of input){const command=line.trim();try{
- await request({type:'mark',text:'Actual plugin command: '+command});
  if(command==='quit')break;
- if(command==='prepare'){await driver.resetTimer();await driver.tare();}
+ await request({type:'mark',text:'Actual plugin command: '+command});
+ if(command==='machine-sleep')await driver.disconnect({gatt:session.gatt});
+ else if(command==='prepare'){await driver.resetTimer();await driver.tare();}
  else if(command==='start')await driver.startTimer();
  else if(command==='start-stop-test'){stopAt=3000;await driver.startTimer();}
  else if(command==='stop')await driver.stopTimer();
@@ -51,4 +66,4 @@ try{for await(const line of input){const command=line.trim();try{
  else if(command!=='status')throw Error('Unknown command');
  console.log('RESULT',command,JSON.stringify(status()));
 }catch(error){console.error('CONTROL_ERROR',error.code,error.message);}}}
-finally{clearInterval(heartbeat);driver.disconnect();plugin.onUnload();socket.destroy();input.close();}
+finally{clearInterval(heartbeat);await driver.disconnect();plugin.onUnload();socket.destroy();input.close();}

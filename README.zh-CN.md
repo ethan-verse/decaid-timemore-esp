@@ -1,14 +1,14 @@
 # 泰摩 BLACK MIRROR ESP / TES015 的 Decaid 插件
 
-版本：0.2.1，提供皮肤双计时所需的当前周期标识；自动穿透功能沿用 0.2.0。Mac + ESP 实物验证通过，Android 完整萃取流程仍待验收。
+版本：0.3.0，新增跟随咖啡机休眠时发送 ESP 熄屏／休眠指令；保留自动穿透和皮肤双计时周期标识。Mac + ESP 实物两次确认熄屏，Android 自动跟随完整流程仍待验收。
 
-仓库：https://github.com/ethan-yangcheng/decaid-timemore-esp
+仓库：https://github.com/ethan-verse/decaid-timemore-esp
 
-发布：https://github.com/ethan-yangcheng/decaid-timemore-esp/releases/latest
+发布：https://github.com/ethan-verse/decaid-timemore-esp/releases/latest
 
 完整安装、更新和验收步骤见 [安装指南](docs/INSTALL.zh-CN.md)。
 
-本次只实现自动穿透计时；模式切换继续手动，见
+模式切换继续手动；自动穿透和休眠跟随已实现，见
 [后续功能清单](docs/ROADMAP.zh-CN.md)。
 
 这是独立蓝牙秤驱动，不需要修改 Decaid、Streamline 或已有中文版皮肤。
@@ -21,7 +21,7 @@ Decaid 负责扫描、连接、连接角色、休眠断开及恢复策略；插�
    Decaid main `ca9c37826ad2a1b42bd0fb4fb490390b4af02d2d` 的官方接口为依据。
    `apiVersion: 1` 本身不能证明某个旧版 Decaid 已具备 BLE 驱动接口。
 2. 在 Decaid 原生设置的插件管理中，选择 **Install plugin → GitHub Release**。
-3. 仓库输入 `ethan-yangcheng/decaid-timemore-esp`，安装并加载。优先使用此来源，
+3. 仓库输入 `ethan-verse/decaid-timemore-esp`，安装并加载。优先使用此来源，
    以后可检查发布更新。ZIP 安装仍可用，但不追踪 GitHub 更新。
 4. 关闭 Mac 采集程序以及其他正在连接秤的 App。开启秤的蓝牙；首次在新设备连接，
    按说明书进入配对状态：侧面拨钮向模式方向保持约 5 秒。不要保持到 10 秒，
@@ -34,6 +34,21 @@ Decaid 负责扫描、连接、连接角色、休眠断开及恢复策略；插�
 以便 Decaid 通过 GitHub latest 获取；普通 Release 标识不代表已经通过 Android 验收。
 发布须使版本标签与 manifest.version 完全一致，
 每个 Release 只放一个 ZIP 资产（校验文件可以另附），ZIP 只含一个顶层插件目录。
+
+## 跟随咖啡机休眠（0.3.0）
+
+1. 更新插件后重载、重连，开启插件设置 **跟随咖啡机休眠 / Sleep with machine**（`sleepWithMachine=true`，默认开启）。
+2. Decaid 的秤电源模式应为 **displayOff（关闭显示）** 或 **disconnect（断开）**，不能为 disabled。已核对用户目前为 displayOff，不需要皮肤发送额外命令。
+3. 确认 ESP 已作为萃取秤连接。通过中文版 Liquid Aqua 或 Streamline 让机器休眠；等咖啡机实际报告 sleeping 后，Decaid 会关闭秤连接，插件在宿主提供的清理连接里发送 `03/0B`。
+4. 秤面熄灭。此命令会进入休眠／关机并失去蓝牙连接，**不承诺保留蓝牙或远程唤醒**。再次使用时轻触秤面或短按实体键唤醒，再让 Decaid 按原首选秤策略重连；不自动改变秤模式。
+
+插件只在主动断开时读取 `GET http://localhost:8080/api/v1/machine/state`，要求快照有有效时间、距当前最多 5 秒（向未来最多容忍 2 秒）且 `state.state=sleeping`。读取最长等 1.2 秒；失败、过期、清醒或正在萃取均不发送，读取迟到也不能关秤。插件卸载、断线、旧会话、缺少清理连接和关闭设置时不发送。
+
+这不是机器状态轮询：自动触发由宿主标准秤电源流程负责，没有额外扫描／重连循环。机器已 sleeping 时手动断开也符合跟随条件；机器清醒时普通断开不会关秤。机器如果已经休眠再加载插件，不会主动寻找秤关机，需要下一次标准断开流程。
+
+状态页 `powerAction.outcome` 为 `checking`／`skipped`／`failed`／`sent`。`sent` **只表示命令已写出**；实测 TES015 不回 ACK 就断开，`displayOffConfirmed` 始终为 false，不伪造界面上的物理确认。用户两次目视确认熄屏的协议证据见 [休眠验证记录](docs/SLEEP.zh-CN.md)。
+
+只有安装包和配置更新，不修改咖啡机参数、皮肤、校准值或历史数据。旧用户名来源继续使用 GitHub 跳转，不为改名删除重装。
 
 ## 常规 / 意式计时
 
@@ -50,7 +65,7 @@ Decaid 负责扫描、连接、连接角色、休眠断开及恢复策略；插�
 
 ### 自动穿透计时的设置与使用
 
-1. 更新插件到 0.2.1。在插件设置中把 `timerControl` 改为 **penetration**，重载插件、重连 ESP。
+1. 更新插件到 0.3.0。在插件设置中把 `timerControl` 改为 **penetration**，重载插件、重连 ESP。
 2. 在秤上手动选择意式模式，放好空杯；沿用 Decaid 的正常去皮流程，不再手动按计时键。
 3. 开始萃取：机器预热阶段复位并去皮，机器进入出水阶段后，标准 `startTimer` 启动秤面中间计时。它跟随 Decaid 的实际出水事件，不是点击皮肤按钮的时刻；依赖 Decaid 正常的秤控制流程。
 4. 插件确认相对启动时稳定增重达到阈值后，命令秤保留中间时间、启动左侧计时。计时数值由秤产生，不在插件里模拟一个显示时钟。
@@ -70,7 +85,7 @@ Decaid 萃取流程会自动重置、启动秤计时。在 `scale` 设置下，�
 
 ## 两套皮肤
 
-- 已维护中文版：`ethan-yangcheng/liquid-aqua-skin` 的 `feat/simplified-chinese`，
+- 已维护中文版：`ethan-verse/liquid-aqua-skin` 的 `feat/simplified-chinese`，
   检查时提交为 `7253a45`。
 - 官方 Streamline：`decentespresso/streamline-js`。
 
