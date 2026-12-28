@@ -1,6 +1,6 @@
 {
   "liquid": {
-    "repo": "ethan-yangcheng/liquid-aqua-skin",
+    "repo": "ethan-verse/liquid-aqua-skin",
     "revision": "7253a45",
     "sourceSha256": "ca55b65d2c5dc78fa1348745264abd086ff82a687237de83d9994e10912d938f",
     "callbackRegistration": "  openWs('scale','/ws/v1/scale/snapshot',function(m){ if(m.status){ state.scaleConnected=(m.status==='connected'); updateScaleUI(); updateConnUI(state.connected?'on':'off'); syncWaterRoom(); return; }\n    if(m.weight!==undefined){ state.scaleWeight=m.weight; noteDoseReading('brew',m.weight); state.scaleFlow=(m.weightFlow!=null?m.weightFlow:null); updateScaleUI();\n      if(state.machine.state==='hotWater') waterWeightTick(true);\n      if(state.shotRunning){ var wts=Date.parse(m.timestamp)||Date.now();\n        chart.weight.push(m.weight); chart.wt.push(wts);\n        chart.wflow.push(m.weightFlow!=null?m.weightFlow:deriveWeightFlow(m.weight,wts));\n        if(chart.weight.length>chart.max){ chart.weight.shift(); chart.wflow.shift(); chart.wt.shift(); } } } });\n",
